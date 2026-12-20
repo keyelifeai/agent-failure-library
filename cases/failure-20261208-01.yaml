@@ -1,0 +1,22 @@
+case_id: failure-20261208-01
+agent: claude-code
+task_type: skill-catalog-routing
+outcome: partial
+failure_category: tool-misuse
+expected_behavior:
+  - Keep the active skill catalog lean and scoped to the current workspace
+  - Select the minimal relevant skill cleanly without inflating every request context
+observed_behavior:
+  - Loading 200+ global skill metadata entries into every session caused slower first-token response and occasional wrong skill selection
+  - Standing rule files written for older models became overly rigid and interfered with stronger reasoning models
+root_cause: Unbounded always-on context entries accumulate fixed per-request token cost while their marginal utility decays as base models improve.
+corrective_action:
+  - Shard skill discovery by project or domain instead of preloading the full global catalog
+  - Audit and prune standing instruction files on every major model release
+verification_status: verified
+approved_for_memory: true
+approved_for_skill_update: false
+created_at: 2026-12-08
+updated_at: 2026-12-08
+evidence:
+  - sanitized-public-case/skill-catalog-bloat

@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "case_id_pattern": "^failure-[0-9]{8}-[0-9]{2}$",
+  "task_type_pattern": "^[a-z0-9][a-z0-9-]*$",
+  "agents": [
+    "claude-code",
+    "codex",
+    "grok",
+    "antigravity",
+    "openmausbots"
+  ],
+  "outcomes": [
+    "failed",
+    "partial"
+  ],
+  "failure_categories": [
+    "insufficient-verification",
+    "wrong-assumption",
+    "hallucinated-fact",
+    "instruction-ignored",
+    "context-loss",
+    "tool-misuse",
+    "scope-creep",
+    "other"
+  ],
+  "verification_statuses": [
+    "pending",
+    "verified",
+    "rejected"
+  ],
+  "root_cause_pending_marker": "pending_validation",
+  "required_fields": [
+    "case_id",
+    "agent",
+    "task_type",
+    "outcome",
+    "failure_category",
+    "expected_behavior",
+    "observed_behavior",
+    "root_cause",
+    "corrective_action",
+    "verification_status",
+    "approved_for_memory",
+    "approved_for_skill_update",
+    "created_at",
+    "updated_at"
+  ],
+  "optional_fields": [
+    "evidence"
+  ],
+  "string_fields": [
+    "case_id",
+    "agent",
+    "task_type",
+    "outcome",
+    "failure_category",
+    "root_cause",
+    "verification_status"
+  ],
+  "string_list_fields": [
+    "expected_behavior",
+    "observed_behavior",
+    "corrective_action",
+    "evidence"
+  ],
+  "required_nonempty_list_fields": [
+    "expected_behavior",
+    "observed_behavior",
+    "corrective_action"
+  ],
+  "boolean_fields": [
+    "approved_for_memory",
+    "approved_for_skill_update"
+  ],
+  "date_fields": [
+    "created_at",
+    "updated_at"
+  ]
+}

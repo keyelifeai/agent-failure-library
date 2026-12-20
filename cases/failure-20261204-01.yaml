@@ -1,0 +1,22 @@
+case_id: failure-20261204-01
+agent: codex
+task_type: agent-memory-retrieval
+outcome: failed
+failure_category: context-loss
+expected_behavior:
+  - Preserve message timestamps and scope identifiers during memory extraction and entity merging
+  - Rank recent authoritative facts above superseded records
+observed_behavior:
+  - Historical statements without explicit ingestion timestamps were parsed relative to processing day, turning last week into today
+  - Append-only memory writes kept both old and invalidated facts active in retrieval results, producing silent wrong answers
+root_cause: Memory pipeline lacked mandatory timestamp/scope metadata on write and had no TTL or replacement semantics on update.
+corrective_action:
+  - Require source timestamp, actor scope, and validity status on every extracted memory record
+  - Enforce scope filtering during both entity merging and retrieval, plus explicit superseding rules instead of append-only storage
+verification_status: verified
+approved_for_memory: true
+approved_for_skill_update: true
+created_at: 2026-12-04
+updated_at: 2026-12-04
+evidence:
+  - sanitized-public-case/memory-lifecycle-silent-wrong-result

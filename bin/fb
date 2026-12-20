@@ -1,0 +1,419 @@
+#!/usr/bin/python3
+"""fb — Agent Failure Library CLI."""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_PATH = ROOT / "schema.json"
+CASES_DIR = ROOT / "cases"
+
+FIELD_ORDER = [
+    "case_id",
+    "agent",
+    "task_type",
+    "outcome",
+    "failure_category",
+    "expected_behavior",
+    "observed_behavior",
+    "root_cause",
+    "corrective_action",
+    "verification_status",
+    "approved_for_memory",
+    "approved_for_skill_update",
+    "created_at",
+    "updated_at",
+    "evidence",
+]
+
+SECRET_PATTERNS = [
+    ("sk- key", re.compile(r"sk-[A-Za-z0-9_-]{20,}")),
+    ("GitHub token", re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
+    ("GitHub fine-grained token", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
+    ("AWS access key", re.compile(r"AKIA[0-9A-Z]{16}")),
+    ("Slack token", re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    (
+        "credential assignment",
+        re.compile(r"(?i)\b(?:api[_-]?key|secret|password|token)\b\s*[:=]\s*[\"']?[A-Za-z0-9_./+-]{16,}"),
+    ),
+]
+
+
+def fail(message, code=1):
+    print(f"fb: {message}", file=sys.stderr)
+    return code
+
+
+def load_schema():
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def parse_yaml(text, label):
+    try:
+        return yaml.safe_load(text), None
+    except yaml.YAMLError as exc:
+        return None, f"{label}: YAML parse error: {exc}"
+
+
+def rel_label(path):
+    try:
+        return str(Path(path).resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def validate_case(data, rel, schema):
+    errors = []
+    if not isinstance(data, dict):
+        return ["case must be a YAML mapping of fields"]
+    required = schema["required_fields"]
+    allowed = set(required) | set(schema["optional_fields"])
+    for key in required:
+        if key not in data:
+            errors.append(f"missing field: {key}")
+    for key in data:
+        if key not in allowed:
+            errors.append(f"unknown field: {key}")
+    for key in schema["string_fields"]:
+        if key in data and (not isinstance(data[key], str) or not data[key].strip()):
+            errors.append(f"{key} must be a non-empty string")
+    for key in schema["string_list_fields"]:
+        if key not in data:
+            continue
+        value = data[key]
+        if not isinstance(value, list):
+            errors.append(f"{key} must be a list of strings")
+        elif key in schema["required_nonempty_list_fields"] and not value:
+            errors.append(f"{key} must be a non-empty list")
+        elif any(not isinstance(item, str) or not item.strip() for item in value):
+            errors.append(f"{key} items must be non-empty strings")
+    for key in schema["boolean_fields"]:
+        if key in data and type(data[key]) is not bool:
+            errors.append(f"{key} must be true or false")
+    for key in schema["date_fields"]:
+        if key not in data:
+            continue
+        value = data[key]
+        if type(value) is dt.date:
+            continue
+        if not isinstance(value, str):
+            errors.append(f"{key} must be an ISO date (YYYY-MM-DD)")
+            continue
+        try:
+            dt.date.fromisoformat(value)
+        except ValueError:
+            errors.append(f"{key} must be an ISO date (YYYY-MM-DD)")
+    enum_checks = [
+        ("agent", "agents"),
+        ("outcome", "outcomes"),
+        ("failure_category", "failure_categories"),
+        ("verification_status", "verification_statuses"),
+    ]
+    for field, schema_key in enum_checks:
+        value = data.get(field)
+        if isinstance(value, str) and value not in schema[schema_key]:
+            errors.append(f"{field} must be one of: {', '.join(schema[schema_key])}")
+    case_id = data.get("case_id")
+    if isinstance(case_id, str):
+        if not re.fullmatch(schema["case_id_pattern"], case_id):
+            errors.append("case_id must match failure-YYYYMMDD-NN")
+        elif rel and Path(rel).name != f"{case_id}.yaml":
+            errors.append(f"filename must be {case_id}.yaml")
+    task_type = data.get("task_type")
+    if isinstance(task_type, str) and not re.fullmatch(schema["task_type_pattern"], task_type):
+        errors.append("task_type must be kebab-case (a-z, 0-9, -)")
+    if (
+        data.get("verification_status") == "verified"
+        and data.get("root_cause") == schema["root_cause_pending_marker"]
+    ):
+        errors.append(
+            f"verification_status verified requires root_cause to be resolved (not {schema['root_cause_pending_marker']})"
+        )
+    if data.get("verification_status") == "rejected" and (
+        data.get("approved_for_memory") is True
+        or data.get("approved_for_skill_update") is True
+    ):
+        errors.append("a rejected case cannot be approved")
+    if (
+        data.get("approved_for_memory") is True
+        or data.get("approved_for_skill_update") is True
+    ) and data.get("verification_status") != "verified":
+        errors.append("approved_* true requires verification_status: verified")
+    return errors
+
+
+def cmd_validate(args):
+    schema = load_schema()
+    files = [Path(p) for p in args.paths] if args.paths else sorted(CASES_DIR.glob("*.yaml"))
+    if not files:
+        return fail("no case files found")
+    failed = 0
+    for path in files:
+        rel = rel_label(path)
+        if not path.exists():
+            print(f"invalid {rel}: file not found", file=sys.stderr)
+            failed += 1
+            continue
+        data, err = parse_yaml(path.read_text(encoding="utf-8"), rel)
+        if err:
+            print(f"invalid {err}", file=sys.stderr)
+            failed += 1
+            continue
+        errors = validate_case(data, rel, schema)
+        for error in errors:
+            print(f"invalid {rel}: {error}", file=sys.stderr)
+        if errors:
+            failed += 1
+    if failed:
+        return 1
+    print(f"ok: {len(files)} case(s) valid")
+    return 0
+
+
+def cmd_new(args):
+    schema = load_schema()
+    if args.agent not in schema["agents"]:
+        return fail(f"agent must be one of: {', '.join(schema['agents'])}")
+    if not re.fullmatch(schema["task_type_pattern"], args.task_type):
+        return fail("task_type must be kebab-case (a-z, 0-9, -)")
+    date = args.date or dt.date.today().isoformat()
+    try:
+        dt.date.fromisoformat(date)
+    except ValueError:
+        return fail("--date must be YYYY-MM-DD")
+    day = date.replace("-", "")
+    highest = 0
+    for path in CASES_DIR.glob(f"failure-{day}-*.yaml"):
+        match = re.fullmatch(r"failure-\d{8}-(\d{2})\.yaml", path.name)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    case_id = f"failure-{day}-{highest + 1:02d}"
+    path = CASES_DIR / f"{case_id}.yaml"
+    path.write_text(
+        f"""case_id: {case_id}
+agent: {args.agent}
+task_type: {args.task_type}
+outcome: failed
+failure_category: other
+expected_behavior:
+  - What should have happened
+observed_behavior:
+  - What was actually observed
+root_cause: pending_validation
+corrective_action:
+  - Concrete correction to apply next time
+verification_status: pending
+approved_for_memory: false
+approved_for_skill_update: false
+created_at: {date}
+updated_at: {date}
+""",
+        encoding="utf-8",
+    )
+    print(rel_label(path))
+    return 0
+
+
+def cmd_list(args):
+    rows = []
+    unreadable = False
+    for path in sorted(CASES_DIR.glob("*.yaml")):
+        rel = rel_label(path)
+        data, err = parse_yaml(path.read_text(encoding="utf-8"), rel)
+        if err or not isinstance(data, dict):
+            print(f"fb: skipping unreadable case {rel}: {err or 'not a mapping'}", file=sys.stderr)
+            unreadable = True
+            continue
+        if args.agent and data.get("agent") != args.agent:
+            continue
+        if args.status and data.get("verification_status") != args.status:
+            continue
+        if args.pending and data.get("verification_status") != "pending":
+            continue
+        rows.append(data)
+    rows.sort(key=lambda row: str(row.get("case_id", "")))
+    if not rows:
+        print("no matching cases")
+        return 1 if unreadable else 0
+    columns = (
+        "case_id",
+        "agent",
+        "task_type",
+        "failure_category",
+        "verification_status",
+        "approved_for_memory",
+        "approved_for_skill_update",
+    )
+    print("\t".join(columns))
+    for row in rows:
+        print("\t".join(str(row.get(key, "")) for key in columns))
+    return 1 if unreadable else 0
+
+
+def cmd_approve(args):
+    approver = os.environ.get("FB_APPROVER", "").strip()
+    if not approver:
+        return fail("fb approve is a human-only action; run it as FB_APPROVER=<name> bin/fb approve ...")
+    if args.verify_only and (args.memory or args.skill):
+        return fail("use --verify-only alone, or --memory / --skill to verify and approve")
+    if not (args.verify_only or args.memory or args.skill):
+        return fail("choose at least one of --memory, --skill, --verify-only")
+    schema = load_schema()
+    path = CASES_DIR / f"{args.case_id}.yaml"
+    if not path.exists():
+        return fail(f"no such case: {args.case_id}")
+    rel = rel_label(path)
+    data, err = parse_yaml(path.read_text(encoding="utf-8"), rel)
+    if err:
+        return fail(err)
+    if not isinstance(data, dict):
+        return fail("case must be a YAML mapping")
+    data["updated_at"] = dt.date.today()
+    data["verification_status"] = "verified"
+    if args.memory:
+        data["approved_for_memory"] = True
+    if args.skill:
+        data["approved_for_skill_update"] = True
+    errors = validate_case(data, rel, schema)
+    if errors:
+        for error in errors:
+            print(f"invalid {rel}: {error}", file=sys.stderr)
+        return 1
+    ordered = {key: data[key] for key in FIELD_ORDER if key in data}
+    for key, value in data.items():
+        ordered.setdefault(key, value)
+    path.write_text(
+        yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True, width=1000),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(ROOT), "add", "--", rel], check=True)
+    message = f"approve({args.case_id}): verified"
+    if args.memory:
+        message += " +memory"
+    if args.skill:
+        message += " +skill"
+    message += f" by {approver}"
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "commit", "--only", "-m", message, "--", rel]
+    )
+    if result.returncode != 0:
+        return fail(
+            "approval change was written but git commit failed; inspect hook output, then commit with FB_APPROVER set"
+        )
+    print(f"approved: {args.case_id} ({message})")
+    return 0
+
+
+def git(args, check=True):
+    return subprocess.run(
+        ["git", "-C", str(ROOT), *args], check=check, capture_output=True, text=True
+    )
+
+
+def git_show(spec):
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "show", spec], capture_output=True, text=True
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def cmd_precommit(_args):
+    schema = load_schema()
+    errors = []
+    staged = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]).stdout.splitlines()
+    approver = os.environ.get("FB_APPROVER", "").strip()
+    for rel in staged:
+        if not (rel.startswith("cases/") and rel.endswith(".yaml")):
+            continue
+        text = git_show(f":{rel}")
+        if text is None:
+            errors.append(f"{rel}: cannot read staged content")
+            continue
+        data, err = parse_yaml(text, rel)
+        if err:
+            errors.append(err)
+            continue
+        errors.extend(f"{rel}: {error}" for error in validate_case(data, rel, schema))
+        if not approver and isinstance(data, dict):
+            head_text = git_show(f"HEAD:{rel}")
+            old = parse_yaml(head_text, rel)[0] if head_text else {}
+            if not isinstance(old, dict):
+                old = {}
+            changed = []
+            for key in schema["boolean_fields"]:
+                if data.get(key) is True and old.get(key) is not True:
+                    changed.append(key)
+            if (
+                data.get("verification_status") == "verified"
+                and old.get("verification_status") != "verified"
+            ):
+                changed.append("verification_status: verified")
+            if changed:
+                errors.append(
+                    f"{rel}: approval/verification change ({', '.join(changed)}) is human-only; requires FB_APPROVER"
+                )
+    diff = git(["diff", "--cached", "--unified=0", "--no-color"], check=False).stdout
+    for line in diff.splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for label, pattern in SECRET_PATTERNS:
+            if pattern.search(line):
+                errors.append(f"possible {label} in staged content")
+                break
+    if errors:
+        for error in errors:
+            print(f"fb pre-commit: {error}", file=sys.stderr)
+        print(
+            "fb pre-commit: blocked. Fix the case, or ask the owner to approve with FB_APPROVER.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def main(argv=None):
+    schema = load_schema()
+    parser = argparse.ArgumentParser(prog="fb", description="Agent Failure Library CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_new = sub.add_parser("new", help="create a pending case file")
+    p_new.add_argument("--agent", required=True, choices=schema["agents"])
+    p_new.add_argument("--task-type", required=True)
+    p_new.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    p_new.set_defaults(func=cmd_new)
+
+    p_validate = sub.add_parser("validate", help="validate case files against schema.json")
+    p_validate.add_argument("paths", nargs="*")
+    p_validate.set_defaults(func=cmd_validate)
+
+    p_list = sub.add_parser("list", help="list cases")
+    p_list.add_argument("--agent", choices=schema["agents"])
+    p_list.add_argument("--status", choices=schema["verification_statuses"])
+    p_list.add_argument("--pending", action="store_true", help="only verification_status: pending")
+    p_list.set_defaults(func=cmd_list)
+
+    p_approve = sub.add_parser("approve", help="human-only: verify and/or approve a case")
+    p_approve.add_argument("case_id")
+    p_approve.add_argument("--memory", action="store_true")
+    p_approve.add_argument("--skill", action="store_true")
+    p_approve.add_argument("--verify-only", action="store_true")
+    p_approve.set_defaults(func=cmd_approve)
+
+    p_precommit = sub.add_parser("precommit", help="run by .githooks/pre-commit")
+    p_precommit.set_defaults(func=cmd_precommit)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

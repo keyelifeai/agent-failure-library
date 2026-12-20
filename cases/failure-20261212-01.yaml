@@ -1,0 +1,22 @@
+case_id: failure-20261212-01
+agent: codex
+task_type: 3d-scene-qa
+outcome: partial
+failure_category: insufficient-verification
+expected_behavior:
+  - Verify player traversability through every doorway and bridge collision volume before marking a level complete
+  - Catch geometry clipping automatically in headless QA
+observed_behavior:
+  - Pure logic unit tests passed cleanly while an architectural door frame still clipped the camera/player capsule during walkthrough
+  - Visual screenshot checks at spawn alone missed mid-route collision traps
+root_cause: Unit tests verified state transitions and quest logic without running raycast or capsule-sweep checks across generated 3D meshes.
+corrective_action:
+  - Add automated raycast and waypoint walkthrough verification against every doorway and corridor after procedural asset rebuilds
+  - Require headless end-to-end completion screenshots for critical path transitions before release
+verification_status: verified
+approved_for_memory: true
+approved_for_skill_update: true
+created_at: 2026-12-12
+updated_at: 2026-12-12
+evidence:
+  - sanitized-public-case/3d-doorframe-raycast-qa

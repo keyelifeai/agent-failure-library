@@ -1,0 +1,22 @@
+case_id: failure-20261216-01
+agent: claude-code
+task_type: memory-recall
+outcome: failed
+failure_category: insufficient-verification
+expected_behavior:
+  - Verify claims recalled from memory against current live system state before acting on them
+  - Separate checked facts from recalled assumptions
+observed_behavior:
+  - Treated an automated memory observation marking a plan item complete as proof that the operation succeeded
+  - Reported the recalled status without re-checking the target file or remote state
+root_cause: Automated memory indexes summarize intent and partial tool output, not authoritative post-condition state.
+corrective_action:
+  - Re-check the actual file, exit code, or live endpoint before reporting an operation complete
+  - Treat memory search results strictly as leads, never as verification proof
+verification_status: verified
+approved_for_memory: true
+approved_for_skill_update: false
+created_at: 2026-12-16
+updated_at: 2026-12-16
+evidence:
+  - sanitized-public-case/memory-lead-not-proof

@@ -1,0 +1,22 @@
+case_id: failure-20261218-01
+agent: antigravity
+task_type: visual-compliance-audit
+outcome: partial
+failure_category: insufficient-verification
+expected_behavior:
+  - Audit rendered images, embedded screenshots, captions, file paths, and publish timing against platform rules
+  - Catch absolute/superlative wording and off-platform UI fragments before publishing
+observed_behavior:
+  - Text-only CTA linting passed, while rendered video frames still contained superlative phrasing, third-party pricing UI screenshots, dot-extension file paths, and soft engagement pills
+  - The post received near-zero reach and failed promotion eligibility while clean self-drawn posts on the same account performed normally
+root_cause: Pre-publish gate only checked plain-text CTA strings and title length, skipping OCR/visual checks on B-roll frames and metadata timing.
+corrective_action:
+  - Run automated checks across rendered covers, frame captions, voiceover transcripts, and body copy for banned terms and file-path patterns
+  - Replace third-party paywall or account screenshots with clean self-drawn vector diagrams before export
+verification_status: verified
+approved_for_memory: true
+approved_for_skill_update: true
+created_at: 2026-12-18
+updated_at: 2026-12-18
+evidence:
+  - sanitized-public-case/visual-ocr-compliance-gap
