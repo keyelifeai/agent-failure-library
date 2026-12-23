@@ -37,6 +37,9 @@ When an agent fails in real work, dumping raw chat logs into a vector DB pollute
 Requires Python 3 and `PyYAML`.
 
 ```bash
+# Enable the pre-commit gate (schema check, human-only approval, secret scan)
+git config core.hooksPath .githooks
+
 # Validate every YAML case against schema.json
 ./bin/fb validate
 
