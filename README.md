@@ -63,3 +63,7 @@ FB_APPROVER=yourname ./bin/fb approve failure-20261220-01 --memory --skill
 - **开箱即用**：内置 6 个脱敏真实生产级翻车案例（双跑定时任务、记忆时间错位、200+ Skills 膨胀、3D 门框穿模、轻信旧记忆索引、纯文本合规漏检视觉帧），兼容 Claude Code / Codex / OpenMausBot 等任意工具。
 
 Created by **Keye (`@keyelifeai`)** · MIT Licensed. Contributions of sanitized real-world failure cases are welcome via PR!
+
+## Community
+
+Thanks to the [LINUX DO](https://linux.do/) community for supporting open-source sharing and engineering discussions around reliable AI agents.
